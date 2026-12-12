@@ -62,3 +62,4 @@ Compatibility references:
 ./gradlew :app:testDebugUnitTest
 ./gradlew :app:connectedDebugAndroidTest
 ```
+CPLM10 compatibility testing for Hit the Deck Sports.
