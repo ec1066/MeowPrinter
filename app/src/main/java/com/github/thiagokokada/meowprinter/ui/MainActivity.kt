@@ -1,4 +1,4 @@
-package com.github.thiagokokada.meowprinter.ui
+﻿package com.github.thiagokokada.meowprinter.ui
 
 import android.Manifest
 import android.content.Intent
@@ -37,6 +37,7 @@ import com.github.thiagokokada.meowprinter.image.PreparedPrintImage
 import com.github.thiagokokada.meowprinter.print.CatPrinterProtocol
 import com.github.thiagokokada.meowprinter.print.PrintEnergy
 import com.github.thiagokokada.meowprinter.print.PrintEnergyProfile
+import com.github.thiagokokada.meowprinter.print.Cplm10CalibrationPage
 import com.github.thiagokokada.meowprinter.print.PrinterTestPage
 import com.mikepenz.iconics.IconicsDrawable
 import com.mikepenz.iconics.typeface.library.fontawesome.FontAwesome
@@ -786,7 +787,7 @@ class MainActivity : AppCompatActivity(), TextFragment.Host {
                     currentStatus = getString(R.string.testing_saved_printer_with_energy, energyLabel)
                     render()
                     val commands = CatPrinterProtocol.commandsPrintImageCommands(
-                        PrinterTestPage.createRows(),
+                        if (printerName == "Label Printer-7958") Cplm10CalibrationPage.createRows() else PrinterTestPage.createRows(),
                         energy = energy,
                         printGapSteps = appSettings.selectedPaperMoveSteps,
                         endPaperPasses = appSettings.selectedEndPaperPasses
@@ -1083,7 +1084,7 @@ class MainActivity : AppCompatActivity(), TextFragment.Host {
         imageSection.buttonImageConnection.text = if (connected) getString(R.string.connected) else getString(R.string.refresh)
         imageSection.buttonImageConnection.isEnabled = connected.not() && !isBusy
         imageSection.imageSelectionValue.text = selectedImage?.let { prepared ->
-            "${prepared.printWidth}x${prepared.printHeight} • ${prepared.resizerMode.displayName} • ${prepared.processingMode.displayName} • ${prepared.ditheringMode.displayName}"
+            "${prepared.printWidth}x${prepared.printHeight} â€¢ ${prepared.resizerMode.displayName} â€¢ ${prepared.processingMode.displayName} â€¢ ${prepared.ditheringMode.displayName}"
         } ?: getString(R.string.no_image_selected_label)
         val selectedPreview = selectedImage?.previewBitmap
         imageSection.imagePreview.isVisible = selectedPreview != null
@@ -1354,3 +1355,4 @@ class MainActivity : AppCompatActivity(), TextFragment.Host {
         private const val KEY_SELECTED_TAB = "selected_tab"
     }
 }
+
