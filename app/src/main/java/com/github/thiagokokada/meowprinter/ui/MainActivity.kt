@@ -1,4 +1,4 @@
-﻿package com.github.thiagokokada.meowprinter.ui
+package com.github.thiagokokada.meowprinter.ui
 
 import android.Manifest
 import android.content.Intent
@@ -372,6 +372,9 @@ class MainActivity : AppCompatActivity(), TextFragment.Host {
         }
         settingsSection.buttonRetractPaper.setOnClickListener {
             ensureBlePermissionsThen { movePaper(forward = false) }
+        }
+        settingsSection.buttonCplm10Console.setOnClickListener {
+            ensureBlePermissionsThen { showCplm10Console() }
         }
         settingsSection.buttonOpenLogs.setOnClickListener {
             startActivity(Intent(this, LogsActivity::class.java))
@@ -808,6 +811,252 @@ class MainActivity : AppCompatActivity(), TextFragment.Host {
         }
     }
 
+    private var diagnosticConsoleOutput: android.widget.TextView? = null
+
+    private fun showCplm10Console() {
+        val names = listOf(
+            "Get Device State", "Set Quality 200 DPI", "Set Energy 65%",
+            "Apply Energy", "Lattice Start", "Lattice End", "Set Paper",
+            "Feed Paper", "Advance Paper", "Retract Paper"
+        )
+        val panel = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(8))
+        }
+        panel.addView(android.widget.TextView(this).apply {
+            text = "Tap one command at a time. Use the paper-step field in Settings (0-100 for this console). Keep hands clear of the rollers. Commands may require printer state established by other commands."
+            setPadding(0, dp(4), 0, dp(12))
+        })
+        names.forEach { name ->
+            panel.addView(android.widget.Button(this).apply {
+                text = name
+                isAllCaps = false
+                setOnClickListener { sendCplm10Diagnostic(name) }
+            })
+        }
+        panel.addView(android.widget.Button(this).apply {
+            text = "Print Sequence Tester"
+            isAllCaps = false
+            setOnClickListener { showCplm10SequenceTester() }
+        })
+        panel.addView(android.widget.TextView(this).apply {
+            text = "Session log (TX, BLE write, RX):"
+            setPadding(0, dp(12), 0, dp(4))
+        })
+        diagnosticConsoleOutput = android.widget.TextView(this).apply {
+            text = "Ready. Select a command above."
+            textSize = 12f
+            setTextIsSelectable(true)
+        }
+        panel.addView(diagnosticConsoleOutput)
+        val scroll = android.widget.ScrollView(this)
+        scroll.addView(panel)
+        AlertDialog.Builder(this)
+            .setTitle("CPLM10 Command Console")
+            .setView(scroll)
+            .setNegativeButton("Close", null)
+            .setOnDismissListener { diagnosticConsoleOutput = null }
+            .show()
+    }
+
+    private fun diagnosticLog(line: String) {
+        appendLog("CPLM10: $line")
+        diagnosticConsoleOutput?.append("\n$line")
+    }
+
+    private fun sendCplm10Diagnostic(name: String) {
+        if (currentJob?.isActive == true) {
+            diagnosticLog("Busy: finish the current job first.")
+            return
+        }
+        val address = appSettings.selectedPrinterAddress
+        if (address == null) {
+            diagnosticLog("No saved printer. Choose one in Settings.")
+            return
+        }
+        if (!scanner.isBluetoothEnabled()) {
+            diagnosticLog("Bluetooth is disabled.")
+            return
+        }
+        ensureBlePermissionsThen {
+            val steps = appSettings.selectedPaperMoveSteps.coerceIn(0, 100)
+            val payload = CatPrinterProtocol.diagnosticCommand(name, steps)
+            val hex = payload.joinToString(" ") { "%02X".format(it.toInt() and 0xff) }
+            diagnosticLog("TX $name (steps=$steps): $hex")
+            runTrackedJob("CPLM10: $name") { launchedJob ->
+                try {
+                    withSavedPrinterManager(address) { printerName, manager ->
+                        if (printerName != "Label Printer-7958") {
+                            diagnosticLog("Blocked: saved printer is $printerName, not Label Printer-7958.")
+                            return@withSavedPrinterManager
+                        }
+                        manager.notificationObserver = { notification ->
+                            val rx = notification.joinToString(" ") { "%02X".format(it.toInt() and 0xff) }
+                            runOnUiThread { diagnosticLog("RX $rx") }
+                        }
+                        manager.send(payload)
+                        diagnosticLog("BLE write completed: $name (not proof of mechanical completion)")
+                    }
+                } catch (e: Exception) {
+                    diagnosticLog("ERROR $name: ${e.message ?: "unknown"}")
+                } finally {
+                    finishTrackedJob(launchedJob)
+                }
+            }
+        }
+    }
+    // Diagnostic-only single print. Uses the proven calibration pattern and existing BLE pacing.
+    private fun showCplm10SequenceTester() {
+        val panel = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+        }
+        panel.addView(android.widget.TextView(this).apply {
+            text = "Prints ONE calibration pattern. Normal print setup and raster rows are always included. " +
+                "Change one command at a time. The selected paper-move steps in Settings control Feed Paper. " +
+                "Select 0-3 Set Paper passes; they run consecutively before Lattice End."
+            setPadding(0, 0, 0, dp(12))
+        })
+        val start = android.widget.CheckBox(this).apply {
+            text = "Lattice Start"
+            isChecked = true
+        }
+        val feed = android.widget.CheckBox(this).apply {
+            text = "Feed Paper"
+            isChecked = true
+        }
+        val passLabel = android.widget.TextView(this).apply {
+            text = "Set Paper passes (0 = disabled; performed before Lattice End)"
+            setPadding(0, dp(8), 0, 0)
+        }
+        val passSpinner = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("0 passes", "1 pass", "2 passes", "3 passes")
+            )
+            setSelection(appSettings.selectedEndPaperPasses.coerceIn(0, 3))
+        }
+        val end = android.widget.CheckBox(this).apply {
+            text = "Lattice End"
+            isChecked = true
+        }
+        panel.addView(start)
+        panel.addView(feed)
+        panel.addView(passLabel)
+        panel.addView(passSpinner)
+        panel.addView(end)
+        val postLabel = android.widget.TextView(this).apply {
+            text = "Set Paper passes AFTER Lattice End (0-3)"
+            setPadding(0, dp(8), 0, 0)
+        }
+        val postEndSpinner = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("0 passes", "1 pass", "2 passes", "3 passes")
+            )
+            setSelection(0)
+        }
+        panel.addView(postLabel)
+        panel.addView(postEndSpinner)
+        end.setOnCheckedChangeListener { _, checked ->
+            postEndSpinner.isEnabled = checked
+            if (!checked) postEndSpinner.setSelection(0)
+        }
+        val stepLabel = android.widget.TextView(this).apply {
+            text = "Feed steps from Settings: ${appSettings.selectedPaperMoveSteps.coerceIn(0, 100)}"
+            setPadding(0, dp(10), 0, 0)
+        }
+        panel.addView(stepLabel)
+        AlertDialog.Builder(this)
+            .setTitle("CPLM10 Print Sequence Tester")
+            .setView(panel)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Print one label") { _, _ ->
+                sendCplm10Sequence(start.isChecked, feed.isChecked, passSpinner.selectedItemPosition.coerceIn(0, 3), end.isChecked, postEndSpinner.selectedItemPosition.coerceIn(0, 3))
+            }
+            .show()
+    }
+
+    private fun sendCplm10Sequence(
+        useStart: Boolean,
+        useFeed: Boolean,
+        setPaperPasses: Int,
+        useEnd: Boolean,
+        afterEndPasses: Int
+    ) {
+        if (!useEnd && afterEndPasses > 0) {
+            diagnosticLog("Post-end passes require Lattice End. Sequence not sent.")
+            return
+        }
+        if (currentJob?.isActive == true) {
+            diagnosticLog("Sequence blocked: printer job already active.")
+            return
+        }
+        val address = appSettings.selectedPrinterAddress
+        if (address == null || !scanner.isBluetoothEnabled()) {
+            diagnosticLog("Sequence blocked: no saved printer or Bluetooth disabled.")
+            return
+        }
+        val steps = appSettings.selectedPaperMoveSteps.coerceIn(0, 100)
+        val enabled = listOfNotNull(
+            "setup", if (useStart) "Lattice Start" else null, "calibration rows",
+            if (useFeed) "Feed Paper ($steps)" else null,
+            if (setPaperPasses > 0) "Set Paper before End x$setPaperPasses" else null,
+            if (useEnd) "Lattice End" else null,
+            if (afterEndPasses > 0) "Set Paper after End x$afterEndPasses" else null,
+            "status"
+        ).joinToString(" -> ")
+        diagnosticLog("SEQ requested: $enabled")
+        ensureNotificationPermissionThen {
+            runTrackedJob("CPLM10 sequence print") { launchedJob ->
+                beginActivePrint(launchedJob)
+                try {
+                    withSavedPrinterManager(address) { printerName, manager ->
+                        if (printerName != "Label Printer-7958") {
+                            diagnosticLog("Blocked: printer is $printerName, expected Label Printer-7958.")
+                            return@withSavedPrinterManager
+                        }
+                        val startPacket = CatPrinterProtocol.diagnosticCommand("Lattice Start", steps)
+                        val endPacket = CatPrinterProtocol.diagnosticCommand("Lattice End", steps)
+                        val feedPacket = CatPrinterProtocol.diagnosticCommand("Feed Paper", steps)
+                        val preEndCommands = CatPrinterProtocol.commandsPrintImageCommands(
+                            Cplm10CalibrationPage.createRows(),
+                            energy = currentPrintEnergy(),
+                            printGapSteps = steps,
+                            endPaperPasses = setPaperPasses.coerceIn(0, 3)
+                        ).filterNot { packet ->
+                            (!useStart && packet.contentEquals(startPacket)) ||
+                            (!useEnd && packet.contentEquals(endPacket)) ||
+                            (!useFeed && packet.contentEquals(feedPacket))
+                        }
+                        // Original list always ends with Get Device State. Insert the extra
+                        // Set Paper commands after Lattice End, before that final status query.
+                        val commands = if (afterEndPasses > 0) {
+                            preEndCommands.dropLast(1) +
+                                List(afterEndPasses.coerceIn(0, 3)) {
+                                    CatPrinterProtocol.diagnosticCommand("Set Paper", steps)
+                                } + listOf(preEndCommands.last())
+                        } else {
+                            preEndCommands
+                        }
+                        diagnosticLog("SEQ TX ${commands.size} packets; start=$useStart feed=$useFeed beforeEndPasses=$setPaperPasses latticeEnd=$useEnd afterEndPasses=$afterEndPasses")
+                        diagnosticLog("SEQ order: $enabled")
+                        manager.printCommands(commands, currentPrintPacing())
+                        diagnosticLog("SEQ complete: printer ready notification received.")
+                    }
+                } catch (_: kotlinx.coroutines.CancellationException) {
+                    diagnosticLog("SEQ canceled or interrupted; inspect physical printer state.")
+                } catch (e: Exception) {
+                    diagnosticLog("SEQ error/timeout: ${e.message ?: "unknown"}; physical printing may still have occurred.")
+                } finally {
+                    endActivePrint()
+                    finishTrackedJob(launchedJob)
+                }
+            }
+        }
+    }
     private fun movePaper(forward: Boolean) {
         val printerAddress = appSettings.selectedPrinterAddress
         if (printerAddress == null) {

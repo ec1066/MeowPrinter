@@ -45,6 +45,20 @@ object CatPrinterProtocol {
         -34, -39, -48, -41, -62, -59, -52, -53, -26, -31, -24, -17, -6, -3, -12, -13
     )
 
+    // Known, previously observed CPLM10 commands only. No arbitrary raw-byte entry.
+    fun diagnosticCommand(name: String, steps: Int): ByteArray = when (name) {
+        "Get Device State" -> getDeviceState.copyOf()
+        "Set Quality 200 DPI" -> setQuality200Dpi.copyOf()
+        "Set Energy 65%" -> cmdSetEnergy(0xa666)
+        "Apply Energy" -> cmdApplyEnergy()
+        "Lattice Start" -> latticeStart.copyOf()
+        "Lattice End" -> latticeEnd.copyOf()
+        "Set Paper" -> setPaper.copyOf()
+        "Feed Paper" -> cmdFeedPaper(steps.coerceIn(0, 100))
+        "Advance Paper" -> cmdAdvancePaper(steps.coerceIn(0, 100))
+        "Retract Paper" -> cmdRetractPaper(steps.coerceIn(0, 100))
+        else -> throw IllegalArgumentException("Unsupported diagnostic command: $name")
+    }
     fun cmdFeedPaper(amount: Int): ByteArray {
         val command = bytes(81, 120, -67, 0, 1, 0, amount and 0xff, 0, -1)
         command[7] = checksum(command, 6, 1)

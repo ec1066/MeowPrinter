@@ -339,6 +339,13 @@
                 android:textAppearance="?attr/textAppearanceBodyMedium" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/button_cplm10_console"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="CPLM10 Command Console" />
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/button_open_logs"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="match_parent"

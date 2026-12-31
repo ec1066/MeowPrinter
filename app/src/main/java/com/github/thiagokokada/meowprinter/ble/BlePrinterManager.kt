@@ -27,6 +27,9 @@ class BlePrinterManager(
     private var readySignal = CompletableDeferred<Unit>()
     private var suppressDisconnectCallback = false
 
+    // Optional diagnostic observer. Callback is invoked from BLE notification thread.
+    var notificationObserver: ((ByteArray) -> Unit)? = null
+
     var negotiatedMtu: Int = DEFAULT_MTU
         private set
 
@@ -133,6 +136,7 @@ class BlePrinterManager(
             val rx = requireNotNull(rxCharacteristic)
             setNotificationCallback(rx).with { _, data ->
                 val value = data.value ?: return@with
+                notificationObserver?.invoke(value.copyOf())
                 if (value.contentEquals(CatPrinterProtocol.readyNotification) && !readySignal.isCompleted) {
                     readySignal.complete(Unit)
                 }
