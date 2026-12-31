@@ -29,6 +29,8 @@ public final class Cplm10SppSession {
     private static final java.util.concurrent.ExecutorService WORK = Executors.newSingleThreadExecutor();
     private static final ScheduledExecutorService TIMER = Executors.newSingleThreadScheduledExecutor();
     private static final AtomicBoolean BUSY = new AtomicBoolean();
+    private static final AtomicBoolean QR_BATCH = new AtomicBoolean();
+    private static final AtomicBoolean STOP_BATCH = new AtomicBoolean();
     private static final ArrayDeque<String> LOG = new ArrayDeque<>();
     private static volatile Link current;
 
@@ -151,6 +153,52 @@ public final class Cplm10SppSession {
                     throw new IOException("Status differs from successful reference; inspect paper.");
             }
             log("All requested status responses received. Verify physical labels and tear position.");
+        });
+    }
+
+    public static boolean isQrBatchRunning() { return QR_BATCH.get(); }
+
+    public static void stopAfterCurrentLabel() {
+        if (QR_BATCH.get() && STOP_BATCH.compareAndSet(false, true))
+            log("Stop requested. No additional labels will be sent after the current response.");
+    }
+
+    /** Each label is acknowledged before the next is sent, so a 10-copy test cannot flood the printer. */
+    public static void printQr(byte[][] rows, int copies) {
+        if (copies != 1 && copies != 10)
+            throw new IllegalArgumentException("Choose 1 or 10 QR test labels.");
+        byte[] wire = Cplm10Protocol.wireJob(rows);
+        submit(() -> {
+            STOP_BATCH.set(false);
+            QR_BATCH.set(true);
+            int sent = 0;
+            int responses = 0;
+            try {
+                Link link = requireLink();
+                link.replies.clear();
+                write(link, Cplm10Protocol.statusQuery());
+                byte[] pre = await(link, 0xa3, 7);
+                log("QR pre-print status: " + Cplm10Protocol.hex(pre));
+                if (pre.length != 3 || pre[0] != 0)
+                    throw new IOException("Unexpected pre-print status; no QR label sent.");
+                for (int i = 0; i < copies; i++) {
+                    if (STOP_BATCH.get()) break;
+                    log("TX QR job " + (i+1) + "/" + copies + ": " + wire.length + " bytes; 240 raw rows.");
+                    // Count attempts before the write: a partial write may have reached the printer.
+                    sent++;
+                    write(link, wire);
+                    byte[] response = await(link, 0xa3, 14);
+                    log("QR post-print response " + (i+1) + ": " + Cplm10Protocol.hex(response));
+                    if (response.length != 3 || response[0] != 0)
+                        throw new IOException("Unexpected QR post-print status; inspect paper.");
+                    responses++;
+                }
+            } finally {
+                log("QR run: " + sent + "/" + copies + " attempted, " + responses
+                        + " expected status responses. Verify physical labels and scan results.");
+                QR_BATCH.set(false);
+                STOP_BATCH.set(false);
+            }
         });
     }
 
