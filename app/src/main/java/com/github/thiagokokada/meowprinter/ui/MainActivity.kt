@@ -20,6 +20,7 @@ import androidx.lifecycle.lifecycleScope
 import com.github.thiagokokada.meowprinter.R
 import com.github.thiagokokada.meowprinter.ble.BlePermissions
 import com.github.thiagokokada.meowprinter.ble.BlePrinterManager
+import com.github.thiagokokada.meowprinter.ble.Cplm10SppSession
 import com.github.thiagokokada.meowprinter.ble.BlePrinterScanner
 import com.github.thiagokokada.meowprinter.ble.DiscoveredPrinter
 import com.github.thiagokokada.meowprinter.ble.PrintPacing
@@ -373,6 +374,16 @@ class MainActivity : AppCompatActivity(), TextFragment.Host {
         settingsSection.buttonRetractPaper.setOnClickListener {
             ensureBlePermissionsThen { movePaper(forward = false) }
         }
+        settingsSection.buttonCplm10SppPrototype.setOnClickListener {
+            ensureBlePermissionsThen {
+                if (currentJob?.isActive == true || ActivePrintController.isPrintActive) {
+                    Toast.makeText(this, "Wait for the current print or scan to finish.", Toast.LENGTH_SHORT).show()
+                } else {
+                    disconnectForegroundConnection()
+                    startActivity(Intent(this, Cplm10SppActivity::class.java).putExtra("printerAddress", appSettings.selectedPrinterAddress))
+                }
+            }
+        }
         settingsSection.buttonCplm10Console.setOnClickListener {
             ensureBlePermissionsThen { showCplm10Console() }
         }
@@ -467,6 +478,10 @@ class MainActivity : AppCompatActivity(), TextFragment.Host {
     }
 
     private fun scanAndConnect() {
+        if (Cplm10SppSession.ownsTransport()) {
+            Toast.makeText(this, "Disconnect SPP in the CPLM10 prototype before using BLE.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val preferredAddress = appSettings.selectedPrinterAddress
         if (preferredAddress == null) {
             currentStatus = getString(R.string.select_printer_in_settings)
@@ -502,6 +517,11 @@ class MainActivity : AppCompatActivity(), TextFragment.Host {
     }
 
     private fun maybeAutoConnect(force: Boolean = false) {
+        if (Cplm10SppSession.ownsTransport()) {
+            currentStatus = "CPLM10 SPP session active — open Settings prototype."
+            render()
+            return
+        }
         if (currentJob?.isActive == true) return
         if (!force && printerManager?.isPrinterReady == true) return
         if (!hasBlePermissions()) {
@@ -521,6 +541,12 @@ class MainActivity : AppCompatActivity(), TextFragment.Host {
     }
 
     private suspend fun ensureForegroundPrinterReady(printerAddress: String): BlePrinterManager? {
+        if (Cplm10SppSession.ownsTransport()) {
+            currentStatus = "Disconnect CPLM10 SPP before using the BLE tests."
+            appendLog(currentStatus)
+            render()
+            return null
+        }
         if (!hasBlePermissions()) {
             currentStatus = getString(R.string.bluetooth_permission_missing_idle)
             render()

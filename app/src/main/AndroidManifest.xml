@@ -35,6 +35,10 @@
             android:exported="false"
             android:theme="@style/Theme.MeowPrinter" />
         <activity
+            android:name=".ui.Cplm10SppActivity"
+            android:exported="false"
+            android:theme="@style/Theme.MeowPrinter" />
+        <activity
             android:name=".ui.LogsActivity"
             android:exported="false"
             android:theme="@style/Theme.MeowPrinter" />
